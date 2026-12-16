@@ -30,7 +30,9 @@ def main():
         raise ValueError("Provider MD5 mismatch")
     a.output.mkdir(parents=True, exist_ok=False)
     rows, schemas, previews, other = [], defaultdict(list), {}, []
-    required = {"gene_id","variant_id","pval_nominal","pval_beta","slope","slope_se","af","pval_nominal_threshold"}
+    # The released adult bulk cis-eQTL pair files use phenotype_id for the
+    # versioned Ensembl gene ID, despite gene_id in the README column list.
+    required = {"phenotype_id","variant_id","pval_nominal","pval_beta","slope","slope_se","af","pval_nominal_threshold"}
     with tarfile.open(archive, "r:") as tar:
         for m in tar:
             if not m.isfile():
@@ -51,7 +53,7 @@ def main():
                     batch = next(pf.iter_batches(batch_size=3),None)
                     previews[tissue] = batch.to_pylist() if batch is not None else []
             print(tissue, rows[-1]["rows"], "missing:",missing,flush=True)
-    report = {"archive_sha256":sha.hexdigest(),"provider_md5_expected":expected,
+    report = {"pair_gene_id_column":"phenotype_id","archive_sha256":sha.hexdigest(),"provider_md5_expected":expected,
               "provider_md5_observed":observed_md5,"provider_md5_verified":bool(expected),
               "pair_tables":len(rows),"total_rows":sum(r["rows"] for r in rows),
               "schemas":[{"fields":json.loads(s),"tissues":t} for s,t in schemas.items()],
