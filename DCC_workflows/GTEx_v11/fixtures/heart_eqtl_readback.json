@@ -1,0 +1,48 @@
+{
+  "description": "Source readback fixture, not a graph payload. Observed from GTEx v11 significant cis-eQTL pairs; gene IDs matched exactly to GENCODE 47. Compare by the complete key, nominal P-value and both pilot bounds, not by bin alone.",
+  "source_release": "GTEx v11",
+  "gencode_release": 47,
+  "source_member": "Heart_Atrial_Appendage.v11.eQTLs.signif_pairs.parquet",
+  "pilot_commit": "8db75871faf268cd148b956fe1010541107a505e",
+  "tissue": "Heart_Atrial_Appendage",
+  "variant_id": "chr17_8020543_A_G_b38",
+  "p_value_field": "pval_nominal",
+  "bin_convention": "Pilot only. Lower exclusive for these records; upper inclusive.",
+  "expected": [
+    {
+      "gene_id": "ENSG00000132518.7",
+      "gene": "GUCY2D",
+      "pval_nominal": 7.047332035828173e-9,
+      "lower": 1e-9,
+      "upper": 1e-8
+    },
+    {
+      "gene_id": "ENSG00000141510.19",
+      "gene": "TP53",
+      "pval_nominal": 0.000010969957430812379,
+      "lower": 0.00001,
+      "upper": 0.0001
+    },
+    {
+      "gene_id": "ENSG00000170037.14",
+      "gene": "CNTROB",
+      "pval_nominal": 7.843795939410204e-7,
+      "lower": 1e-7,
+      "upper": 0.000001
+    },
+    {
+      "gene_id": "ENSG00000170049.10",
+      "gene": "KCNAB3",
+      "pval_nominal": 5.187976915703171e-7,
+      "lower": 1e-7,
+      "upper": 0.000001
+    },
+    {
+      "gene_id": "ENSG00000179477.11",
+      "gene": "ALOX12B",
+      "pval_nominal": 0.000016935911465533406,
+      "lower": 0.00001,
+      "upper": 0.0001
+    }
+  ]
+}
