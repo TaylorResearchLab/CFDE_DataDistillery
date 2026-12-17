@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inventory GTEx v10 significant pairs without extracting the archive."""
+"""Inventory GTEx v10 significant pairs in one stream with one temporary Parquet file."""
 import argparse
 from collections import Counter
 from contextlib import closing
@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import tarfile
 import tempfile
 
@@ -23,48 +24,49 @@ def stable(gene):
     return match[1] + (match[2] or "")
 
 
-def partition_members(tar, expected_tissues=50):
-    members = {}
-    for item in tar:
-        m = MEMBER.fullmatch(item.name)
-        if not m:
-            continue
-        if not item.isfile() or m[1] in members:
-            raise ValueError(f"Invalid or duplicate member: {item.name}")
-        members[m[1]] = item
-    if len(members) != expected_tissues:
-        raise ValueError(f"Found {len(members)} significant-pair tissues; expected {expected_tissues}")
-    return members
-
-
-def catalog(archive, out, expected_tissues=50):
+def catalog(archive, out, scratch, expected_tissues=50):
     import pyarrow.compute as pc
     import pyarrow.parquet as pq
 
     if out.exists():
         raise FileExistsError(out)
+    if not scratch.is_dir():
+        raise NotADirectoryError(scratch)
     original = archive.stat()
     out.parent.mkdir(parents=True, exist_ok=True)
     tissues, distinct_genes = {}, set()
     with tempfile.TemporaryDirectory(prefix=".coverage-", dir=out.parent) as work:
         stage = Path(work) / "report"
         stage.mkdir()
-        with tarfile.open(archive, "r:") as tar, gzip.open(
+        with tarfile.open(archive, "r|*", bufsize=4 * 1024 * 1024) as tar, gzip.open(
             stage / "gene_counts_by_tissue.tsv.gz", "wt", encoding="utf-8", newline=""
         ) as file:
             writer = csv.writer(file, delimiter="\t", lineterminator="\n")
             writer.writerow(("tissue", "source_gene_id", "candidate_jkg_code", "rows"))
-            members = partition_members(tar, expected_tissues)
-            for tissue, item in sorted(members.items(), key=lambda pair: pair[1].offset_data):
+            for item in tar:
+                match = MEMBER.fullmatch(item.name)
+                if not match:
+                    continue
+                tissue = match[1]
+                if not item.isfile() or tissue in tissues:
+                    raise ValueError(f"Invalid or duplicate member: {item.name}")
+                if shutil.disk_usage(scratch).free < item.size + 64 * 1024 * 1024:
+                    raise OSError(f"Insufficient scratch for {item.name} ({item.size:,} bytes): {scratch}")
                 counts = Counter()
-                with tar.extractfile(item) as source, closing(pq.ParquetFile(source)) as pf:
-                    required = {"variant_id", "gene_id", "pval_nominal"}
-                    if not required <= set(pf.schema_arrow.names):
-                        raise ValueError(f"{tissue}: missing required fields {required - set(pf.schema_arrow.names)}")
-                    expected = pf.metadata.num_rows
-                    for batch in pf.iter_batches(batch_size=262144, columns=["gene_id"], use_threads=False):
-                        for row in pc.value_counts(batch.column(0)).to_pylist():
-                            counts[row["values"]] += row["counts"]
+                with tempfile.TemporaryFile(dir=scratch) as local:
+                    with tar.extractfile(item) as source:
+                        shutil.copyfileobj(source, local, length=4 * 1024 * 1024)
+                    if local.tell() != item.size:
+                        raise ValueError(f"{tissue}: incomplete Parquet member")
+                    local.seek(0)
+                    with closing(pq.ParquetFile(local)) as pf:
+                        required = {"variant_id", "gene_id", "pval_nominal"}
+                        if not required <= set(pf.schema_arrow.names):
+                            raise ValueError(f"{tissue}: missing required fields {required - set(pf.schema_arrow.names)}")
+                        expected = pf.metadata.num_rows
+                        for batch in pf.iter_batches(batch_size=262144, columns=["gene_id"], use_threads=False):
+                            for row in pc.value_counts(batch.column(0)).to_pylist():
+                                counts[row["values"]] += row["counts"]
                 n = sum(counts.values())
                 if not n or n != expected:
                     raise ValueError(f"{tissue}: read {n} rows; expected {expected}")
@@ -76,6 +78,8 @@ def catalog(archive, out, expected_tissues=50):
                 tissues[tissue] = {"rows": n, "source_genes": len(counts), "archive_member": item.name,
                                    "parquet_bytes": item.size}
                 print(f"{tissue}: {n:,} rows; {len(counts):,} genes", flush=True)
+        if len(tissues) != expected_tissues:
+            raise ValueError(f"Found {len(tissues)} significant-pair tissues; expected {expected_tissues}")
         final_stat = archive.stat()
         if (original.st_dev, original.st_ino, original.st_size, original.st_mtime_ns) != (
             final_stat.st_dev, final_stat.st_ino, final_stat.st_size, final_stat.st_mtime_ns
@@ -98,10 +102,11 @@ def catalog(archive, out, expected_tissues=50):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--archive", required=True, type=Path, help="Existing uncompressed official v10 .tar")
+    p.add_argument("--archive", required=True, type=Path, help="Existing official v10 tar archive (compression auto-detected)")
     p.add_argument("--out", required=True, type=Path, help="New report directory on project storage")
+    p.add_argument("--scratch", required=True, type=Path, help="Local scratch for one Parquet member; never use HOME")
     a = p.parse_args()
-    catalog(a.archive, a.out)
+    catalog(a.archive, a.out, a.scratch)
 
 
 if __name__ == "__main__":
